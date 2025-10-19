@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LLM Streaming Chat</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-900 text-white">
+    <div class="container mx-auto px-4 py-8 max-w-4xl">
+        <h1 class="text-4xl font-bold mb-8">LLM Streaming with SSE</h1>
+
+        <div class="bg-gray-800 rounded-lg p-6 mb-4">
+            <div class="flex items-center gap-2 mb-4">
+                <div id="status" class="w-3 h-3 rounded-full bg-gray-500"></div>
+                <span id="status-text" class="text-sm text-gray-400">Disconnected</span>
+            </div>
+
+            <div id="messages" class="space-y-4 mb-4 max-h-96 overflow-y-auto"></div>
+
+            <div class="flex gap-2">
+                <input
+                    type="text"
+                    id="prompt-input"
+                    placeholder="Type your message..."
+                    class="flex-1 bg-gray-700 px-4 py-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <button
+                    onclick="sendMessage()"
+                    id="send-button"
+                    class="bg-blue-600 hover:bg-blue-700 px-6 py-2 rounded font-semibold transition"
+                >
+                    Send
+                </button>
+            </div>
+        </div>
+
+        <div class="bg-gray-800 rounded-lg p-6">
+            <h2 class="text-xl font-bold mb-2">How It Works</h2>
+            <ul class="text-sm text-gray-400 space-y-1">
+                <li>• Connects to server via Server-Sent Events (SSE)</li>
+                <li>• Sends prompts via REST API</li>
+                <li>• Receives chunks in real-time through SSE connection</li>
+                <li>• Simulates LLM word-by-word streaming like ChatGPT</li>
+            </ul>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = 'http://localhost:3101';
+        let eventSource = null;
+        let clientId = null;
+        let currentMessageDiv = null;
+
+        function connectSSE() {
+            eventSource = new EventSource(`${API_URL}/api/stream`);
+
+            eventSource.addEventListener('connected', (e) => {
+                const data = JSON.parse(e.data);
+                clientId = data.clientId;
+                updateStatus(true);
+            });
+
+            eventSource.addEventListener('message', (e) => {
+                const data = JSON.parse(e.data);
+                if (data.chunk) {
+                    appendChunk(data.chunk);
+                }
+            });
+
+            eventSource.addEventListener('done', () => {
+                finishMessage();
+            });
+
+            eventSource.addEventListener('error', (e) => {
+                console.error('SSE error:', e);
+                if (e.data) {
+                    const data = JSON.parse(e.data);
+                    addMessage('Error: ' + data.message, 'error');
+                }
+            });
+
+            eventSource.onerror = () => {
+                updateStatus(false);
+                setTimeout(connectSSE, 3000);
+            };
+        }
+
+        async function sendMessage() {
+            const input = document.getElementById('prompt-input');
+            const prompt = input.value.trim();
+
+            if (!prompt || !clientId) return;
+
+            input.value = '';
+            addMessage(prompt, 'user');
+            startNewMessage();
+
+            try {
+                await fetch(`${API_URL}/api/chat`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt, clientId })
+                });
+            } catch (error) {
+                console.error('Send error:', error);
+                addMessage('Failed to send message', 'error');
+            }
+        }
+
+        function addMessage(text, type) {
+            const messagesDiv = document.getElementById('messages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = type === 'user'
+                ? 'bg-blue-900 p-3 rounded-lg ml-12'
+                : type === 'error'
+                ? 'bg-red-900 p-3 rounded-lg'
+                : 'bg-gray-700 p-3 rounded-lg mr-12';
+            messageDiv.textContent = text;
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function startNewMessage() {
+            const messagesDiv = document.getElementById('messages');
+            currentMessageDiv = document.createElement('div');
+            currentMessageDiv.className = 'bg-gray-700 p-3 rounded-lg mr-12';
+            currentMessageDiv.innerHTML = '<span class="animate-pulse">▋</span>';
+            messagesDiv.appendChild(currentMessageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function appendChunk(chunk) {
+            if (!currentMessageDiv) return;
+
+            const text = currentMessageDiv.textContent.replace('▋', '');
+            currentMessageDiv.textContent = text + chunk;
+            currentMessageDiv.innerHTML += '<span class="animate-pulse">▋</span>';
+
+            const messagesDiv = document.getElementById('messages');
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function finishMessage() {
+            if (currentMessageDiv) {
+                currentMessageDiv.textContent = currentMessageDiv.textContent.replace('▋', '');
+                currentMessageDiv = null;
+            }
+        }
+
+        function updateStatus(connected) {
+            const statusDot = document.getElementById('status');
+            const statusText = document.getElementById('status-text');
+            const sendButton = document.getElementById('send-button');
+
+            if (connected) {
+                statusDot.className = 'w-3 h-3 rounded-full bg-green-500 animate-pulse';
+                statusText.textContent = 'Connected';
+                sendButton.disabled = false;
+            } else {
+                statusDot.className = 'w-3 h-3 rounded-full bg-red-500';
+                statusText.textContent = 'Disconnected';
+                sendButton.disabled = true;
+            }
+        }
+
+        document.getElementById('prompt-input').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                sendMessage();
+            }
+        });
+
+        connectSSE();
+    </script>
+</body>
+</html>
